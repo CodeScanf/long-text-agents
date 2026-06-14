@@ -1,0 +1,84 @@
+# ============================================
+# AFAC2026 赛题四 · 系统配置
+# ============================================
+
+# --- 路径配置 ---
+paths:
+  raw_data: "raw"                       # 原始文档目录
+  questions: "questions"                 # 题目数据目录
+  processed_data: "processed_data"       # 预处理后的结构化数据
+  output: "output"                       # 输出结果目录
+  logs: "logs"                           # 实验日志
+
+# --- 数据领域配置 ---
+domains:
+  - insurance                # 保险条款 (16份)
+  - regulatory               # 监管法规 (26份)
+  - financial_contracts      # 金融合同 (14份)
+  - financial_reports        # 财务报表 (10份)
+  - research                 # 行业研报 (20份)
+
+# --- 评测配置 ---
+evaluation:
+  token_budget: 5000000                 # Token 预算上限
+  sets:
+    A:
+      question_count: 100
+      doc_ids_provided: true
+    B:
+      question_count: 100
+      doc_ids_provided: false
+
+# --- 预处理配置 ---
+preprocessing:
+  pdf_extraction:
+    engine: "pymupdf"                   # pymupdf | pdfplumber | mineru
+    extract_tables: true
+    extract_images: false
+    preserve_layout: true
+    reading_order_detection: true
+
+  chunking:
+    strategy: "semantic"                # fixed | semantic | section
+    chunk_size: 2048                    # 每块最大字符数
+    chunk_overlap: 256                  # 重叠字符数
+    min_chunk_size: 100
+
+  ocr:
+    enabled: true
+    engine: "pytesseract"
+    lang: "chi_sim+eng"
+
+# --- 检索配置 ---
+retrieval:
+  keyword_index:
+    engine: "bm25"                      # BM25 关键词检索
+    fields: ["title", "section", "content", "clause_number"]
+    ngram_range: [2, 6]                  # 中文金融术语 n-gram（纯规则，无 embedding）
+
+  query_expansion: true                 # Qwen 改写 query 后 BM25 检索
+  query_expansion_max_tokens: 256
+
+  evidence_top_k: 10                    # 每题检索段落数（平衡召回与噪声）
+  multi_round_retrieval: true           # 多轮检索
+  max_retrieval_rounds: 3
+
+# --- Agent 记忆配置 ---
+agent:
+  memory:
+    compression_strategy: "dynamic"     # none | fixed | dynamic
+    max_context_tokens: 128000          # Qwen 上下文窗口
+    compression_threshold: 0.8           # 延迟压缩，保留更多原文细节
+    key_info_preservation: true          # 关键信息保全
+
+  reasoning:
+    chain_of_thought: true              # 思维链提示
+    per_option_judge: false             # 逐选项证据判断（Token +4x 但减少干扰）
+    self_consistency: false             # 自一致性采样
+    evidence_trace: true                # 证据追溯
+
+# --- 答案验证 ---
+answer_validation:
+  strict_mode: true                     # 严格校验
+  auto_correct_order: true              # 自动排序（多选题）
+  dedup: true                           # 去重

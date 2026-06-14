@@ -1,0 +1,38 @@
+# ============================================
+# 模型与 API 配置 (不要提交到 git)
+# ============================================
+# 复制此文件为 model_config.local.yaml 并填入真实值
+
+# --- 阿里云百炼平台 ---
+dashscope:
+  api_key: "${DASHSCOPE_API_KEY}"       # 从环境变量读取
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  timeout: 120
+  max_tokens: 2048
+  enable_thinking: false
+
+# --- 模型选择 (仅限 Qwen 系列) ---
+models:
+  # 评测基座模型（官方评测用）
+  evaluation: "qwen3.6-plus"
+
+  # 推理问答阶段可用模型
+  reasoning:
+    primary: "qwen3.6-plus"             # 主要推理模型
+    fallback: "qwen-plus"               # 备选模型
+
+  # 长上下文模型（长文档处理）
+  long_context: "qwen-plus-latest"
+
+# --- API 调用参数 ---
+api_params:
+  temperature: 0.0                      # 推理阶段用 0 保证确定性
+  max_tokens: 4096                      # 防止推理截断导致空答案
+  timeout: 120                          # 请求超时（秒）
+  max_retries: 4
+  enable_thinking: false                 # 关闭 Qwen thinking 模式
+
+# --- 速率限制 ---
+rate_limit:
+  requests_per_minute: 120              # QPS 限制
+  concurrent_requests: 5                # 并发请求数

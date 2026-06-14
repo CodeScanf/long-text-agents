@@ -1,0 +1,40 @@
+# ============================================
+# AFAC2026 赛题四：金融长文本Agent系统
+# ============================================
+
+# --- 文档解析 ---
+pymupdf>=1.23.0           # PDF 文本抽取
+pdfplumber>=0.10.0        # 表格提取
+pytesseract>=0.3.10       # OCR 引擎
+pdf2image>=1.16.3         # PDF 转图片
+pillow>=10.0.0            # 图像处理
+
+# --- 文档结构化 ---
+markdown>=3.5.0
+beautifulsoup4>=4.12.0    # HTML 解析
+lxml>=4.9.0
+
+# --- Agent 框架 ---
+openai>=1.0.0             # API 调用（阿里云百炼兼容接口）
+dashscope>=1.20.0         # 阿里云百炼 SDK
+
+# --- 检索与索引 ---
+# 🔴 合规: 全场景禁用 Embedding 模型和向量数据库
+rank-bm25>=0.2.2          # BM25 关键词检索（纯统计算法，无 ML 依赖）
+numpy>=1.24.0
+
+# --- 数据处理 ---
+pandas>=2.0.0
+pyyaml>=6.0
+tqdm>=4.66.0
+
+# --- 工具 ---
+python-dotenv>=1.0.0      # 环境变量管理
+click>=8.1.0              # CLI
+httpx>=0.27.0             # HTTP 客户端
+
+# --- 开发/测试 ---
+pytest>=7.4.0
+pytest-cov>=4.1.0
+jupyter>=1.0.0
+ipykernel>=6.25.0
