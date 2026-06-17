@@ -1,9 +1,26 @@
 """
 上下文窗口管理器：优化输入 Token 消耗，控制上下文长度
 """
+import re
+
 from src.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
+
+try:
+    import html2text
+except ImportError:
+    html2text = None
+
+_HTML2MD = None
+if html2text is not None:
+    _HTML2MD = html2text.HTML2Text()
+    _HTML2MD.body_width = 0
+    _HTML2MD.ignore_links = False
+    _HTML2MD.ignore_images = True
+    _HTML2MD.ignore_emphasis = False
+    _HTML2MD.protect_links = True
+    _HTML2MD.unicode_snob = True
 
 
 class ContextManager:
@@ -18,7 +35,7 @@ class ContextManager:
         return int(len(text) / self.chars_per_token)
 
     def fit_evidence_to_window(self, evidence_chunks: list[dict],
-                                max_evidence_tokens: int = 80000) -> list[dict]:
+                                max_evidence_tokens: int = 25000) -> list[dict]:
         """按 Token 预算筛选证据块"""
         selected = []
         current_tokens = 0
@@ -41,17 +58,39 @@ class ContextManager:
     def should_compress(self, current_tokens: int) -> bool:
         return current_tokens / self.max_tokens > self.compression_threshold
 
+    @staticmethod
+    def strip_enhanced(text: str) -> str:
+        """去掉 <!--ENHANCED--> 块"""
+        idx = text.find("<!--ENHANCED-->")
+        if idx != -1:
+            return text[:idx].rstrip()
+        return text
+
+    @staticmethod
+    def html_to_markdown(text: str) -> str:
+        """将内容中的 HTML 转换为 Markdown（方便 Qwen 阅读表格）"""
+        if "<table" not in text and "<tr" not in text:
+            return text
+        if _HTML2MD is None:
+            return re.sub(r"<[^>]+>", " ", text)
+        try:
+            return _HTML2MD.handle(text)
+        except Exception:
+            return text
+
     def merge_evidence(self, chunks: list[dict]) -> str:
-        """合并证据块为上下文字符串"""
+        """合并证据块为上下文字符串（HTML表格→Markdown，精简元数据）"""
         parts = []
         for chunk in chunks:
-            source = chunk.get("doc_id", "未知")
+            source = chunk.get("doc_id", "?")
             section = chunk.get("section", "")
-            chunk_id = chunk.get("chunk_id", "")
-            score = chunk.get("score", 0)
             option = chunk.get("option", "")
-            meta = f"doc_id={source} | section={section} | chunk_id={chunk_id} | score={score:.4f}"
+            meta = f"doc:{source}"
+            if section:
+                meta += f" sec:{section[:40]}"
             if option:
-                meta += f" | option={option}"
-            parts.append(f"### [{meta}]\n{chunk.get('content', '')}")
+                meta += f" opt:{option}"
+            content = self.strip_enhanced(chunk.get("content", ""))
+            content = self.html_to_markdown(content)
+            parts.append(f"### [{meta}]\n{content}")
         return "\n\n---\n\n".join(parts)

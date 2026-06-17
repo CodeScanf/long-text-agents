@@ -129,26 +129,40 @@ class QwenClient:
         max_tokens: int = 8192,
         enable_thinking: bool = False,
     ) -> QwenResponse:
-        """发送 chat completion 请求
-
-        Args:
-            messages: 消息列表 [{"role": "...", "content": "..."}]
-            model: 模型名（白名单校验）
-            temperature: 采样温度（推理推荐 0.0）
-            max_tokens: 最大输出 token
-            enable_thinking: Qwen thinking 模式（赛题推荐 False）
-
-        Returns:
-            QwenResponse(content, usage)
-        """
+        """发送 chat completion 请求"""
         self._validate_model(model)
         return self._call_with_retry(
-            messages=messages,
-            model=model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            enable_thinking=enable_thinking,
+            messages=messages, model=model, temperature=temperature,
+            max_tokens=max_tokens, enable_thinking=enable_thinking,
         )
+
+    def chat_with_tools(
+        self,
+        messages: list[dict],
+        tools: list[dict],
+        model: str = "qwen-plus",
+        temperature: float = 0.0,
+        max_tokens: int = 4096,
+        enable_thinking: bool = False,
+    ) -> tuple["QwenResponse", list[dict] | None]:
+        """发送 tool-calling chat 请求，返回 (response, tool_calls)"""
+        self._validate_model(model)
+        last_error = None
+        for attempt in range(self.DEFAULT_MAX_RETRIES + 1):
+            try:
+                return self._do_tool_call(
+                    messages=messages, tools=tools, model=model,
+                    temperature=temperature, max_tokens=max_tokens,
+                    enable_thinking=enable_thinking,
+                )
+            except Exception as exc:
+                last_error = exc
+                if attempt < self.DEFAULT_MAX_RETRIES:
+                    wait = self._backoff(attempt, exc)
+                    logger.warning(f"API 失败 (retry {attempt+1}): {exc}")
+                    time.sleep(wait)
+        logger.error(f"API 彻底失败: {last_error}")
+        return QwenResponse(content="", usage=TokenUsage(0, 0)), None
 
     # ── 内部实现 ──────────────────────────────────────────────
 
@@ -223,3 +237,46 @@ class QwenClient:
             base = 1.0
         wait = base * (2 ** attempt) + random.uniform(0, base * 0.1)
         return min(wait, 60.0)
+
+    def _do_tool_call(self, messages, tools, model, temperature,
+                      max_tokens, enable_thinking) -> tuple:
+        """执行工具调用请求"""
+        self.bucket.acquire()
+        try:
+            kwargs = {
+                "model": model,
+                "messages": messages,
+                "tools": tools,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            }
+            if not enable_thinking:
+                kwargs["extra_body"] = {
+                    "chat_template_kwargs": {"enable_thinking": False}
+                }
+
+            completion = self.client.chat.completions.create(**kwargs)
+            choice = completion.choices[0]
+            msg = choice.message
+
+            usage = TokenUsage(
+                prompt_tokens=completion.usage.prompt_tokens if completion.usage else 0,
+                completion_tokens=completion.usage.completion_tokens if completion.usage else 0,
+            )
+            response = QwenResponse(
+                content=msg.content or "",
+                usage=usage,
+            )
+
+            tool_calls = None
+            if msg.tool_calls:
+                tool_calls = [
+                    {"id": tc.id,
+                     "name": tc.function.name,
+                     "arguments": tc.function.arguments}
+                    for tc in msg.tool_calls
+                ]
+
+            return response, tool_calls
+        finally:
+            self.bucket.release()

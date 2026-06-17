@@ -15,6 +15,7 @@ from src.utils.io_utils import load_questions, save_answer_csv, save_json
 from src.indexing.retriever import Retriever
 from src.agent.agent import FinancialAgent
 from src.agent.llm_client import QwenClient
+from src.agent.find_tool import FindToolExecutor
 
 logger = setup_logger(__name__)
 
@@ -31,17 +32,6 @@ def run_agent(split: str = "A", output_path: str = "output/answer.csv",
     config = load_config()
     model_config = get_model_config()
     paths = config["paths"]
-
-    # 加载索引
-    index_path = Path("output/index/keyword_index.pkl")
-    if index_path.exists():
-        with open(index_path, "rb") as f:
-            keyword_index = pickle.load(f)
-        logger.info("已加载预构建索引")
-    else:
-        logger.warning("索引不存在，重新构建...")
-        from src.indexing.build_index import build_index
-        keyword_index = build_index()
 
     # 初始化 Qwen API 客户端（仅限阿里云百炼 Qwen 系列）
     dashscope_cfg = config.get("dashscope", model_config.get("dashscope", {}))
@@ -64,16 +54,42 @@ def run_agent(split: str = "A", output_path: str = "output/answer.csv",
     logger.info("Qwen API 客户端已初始化")
     logger.info(f"题目级并发数: {worker_count}")
 
+    # 混合模式：find_tool 模式下也加载 BM25 索引用于初始检索
+    use_find_tool = config.get("agent", {}).get("reasoning", {}).get("use_find_tool", False)
+    find_tool = None
+    retriever = None
+
+    # 始终加载 BM25 索引
+    index_path = Path("output/index/keyword_index.pkl")
+    if index_path.exists():
+        with open(index_path, "rb") as f:
+            keyword_index = pickle.load(f)
+        logger.info("已加载 BM25 索引（混合模式）" if use_find_tool else "已加载预构建索引（标准模式）")
+    else:
+        logger.warning("索引不存在，重新构建...")
+        from src.indexing.build_index import build_index
+        keyword_index = build_index()
+
     retriever = Retriever(
         keyword_index, config["retrieval"],
         llm_client=llm_client, model_config=model_config,
     )
+
+    if use_find_tool:
+        find_tool = FindToolExecutor.build_and_return()
+        logger.info("混合模式已启用：BM25 初始召回 + find 工具补充搜索")
+    else:
+        logger.info("标准模式：BM25 检索 -> COT 推理")
+
     agent = FinancialAgent(
         retriever=retriever,
         config=config,
         model_config=model_config,
         llm_client=llm_client,
+        find_tool=find_tool,
     )
+
+    answer_fn = agent.answer_with_find_tool if use_find_tool else agent.answer_question
 
     questions = load_questions(paths["questions"], split=split)
     logger.info(f"已加载 {len(questions)} 道题目 ({split}组)")
@@ -81,7 +97,7 @@ def run_agent(split: str = "A", output_path: str = "output/answer.csv",
     result_by_qid = {}
     with ThreadPoolExecutor(max_workers=worker_count) as executor:
         future_to_question = {
-            executor.submit(agent.answer_question, question): question
+            executor.submit(answer_fn, question): question
             for question in questions
         }
         for future in as_completed(future_to_question):
